@@ -7,7 +7,8 @@
 Use your own personal and work Claude accounts in one Claude Code session.
 When one account gets close to its usage limit, account-relay switches to the next one and resumes your session.
 
-<!-- TODO(DEMO-1): add assets/demo.gif (recorded switch) and show it here -->
+![account-relay demo: a session on one account is switched to the other account and resumes](assets/demo.gif)
+<sub>Demo: the switch is forced with a signal to keep the recording short; a real switch happens near the usage limit.</sub>
 
 ## Why
 
