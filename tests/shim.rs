@@ -254,7 +254,7 @@ fn missing_release_env_says_no_release_pinned() {
 fn placeholder_release_env_with_empty_sha_says_no_release_pinned() {
     let sb = Sandbox::new();
     sb.publish();
-    sb.pin(&fs::read_to_string(Path::new(REPO).join("plugins/account-relay/release.env")).unwrap());
+    sb.pin("version=0.0.0\nsha256=\n");
 
     let out = sb.run(&["status"]);
 
