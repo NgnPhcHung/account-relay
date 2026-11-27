@@ -1,11 +1,14 @@
 {
   "name": "account-relay",
-  "owner": { "name": "account-relay maintainers" },
+  "owner": { "name": "NgnPhcHung", "url": "https://github.com/NgnPhcHung" },
+  "metadata": { "description": "Claude Code plugin to switch between your own Claude accounts near the usage limit." },
   "plugins": [
     {
       "name": "account-relay",
       "source": "./plugins/account-relay",
-      "description": "Switch Claude Pro accounts near the usage limit and resume the session."
+      "description": "Use your own personal and work Claude accounts in one Claude Code session: switch near the usage limit and resume automatically.",
+      "category": "productivity",
+      "keywords": ["accounts", "usage-limit", "status-line", "resume"]
     }
   ]
 }

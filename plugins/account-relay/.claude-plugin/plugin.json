@@ -1,6 +1,10 @@
 {
   "name": "account-relay",
   "version": "0.1.1",
-  "description": "Switch Claude Pro accounts near the usage limit and resume the session.",
-  "license": "MIT"
+  "description": "Use your own personal and work Claude accounts in one Claude Code session: switch near the usage limit and resume automatically.",
+  "author": { "name": "NgnPhcHung", "url": "https://github.com/NgnPhcHung" },
+  "homepage": "https://github.com/NgnPhcHung/claude_switch",
+  "repository": "https://github.com/NgnPhcHung/claude_switch",
+  "license": "MIT",
+  "keywords": ["accounts", "usage-limit", "rate-limit", "status-line", "resume", "keychain", "macos"]
 }

@@ -1,0 +1,29 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Never paste a token (`sk-ant-...`) or your email. Remove them from logs first."
+  - type: input
+    id: version
+    attributes: { label: "account-relay version", description: "account-relay --version" }
+    validations: { required: true }
+  - type: input
+    id: claude
+    attributes: { label: "Claude Code version", description: "claude --version" }
+    validations: { required: true }
+  - type: input
+    id: macos
+    attributes: { label: "macOS version and chip", placeholder: "15.2, Apple Silicon" }
+  - type: textarea
+    id: steps
+    attributes: { label: "Steps to reproduce" }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: "What you expected and what happened" }
+    validations: { required: true }
+  - type: textarea
+    id: status
+    attributes: { label: "Output of account-relay status", render: text }
