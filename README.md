@@ -25,7 +25,6 @@ Read Anthropic's Consumer Terms and Usage Policy first. You are responsible for 
 
 ## Requirements
 
-- macOS (no runtime needed: the plugin downloads one prebuilt binary)
 - Claude Code
 
 ## Install
