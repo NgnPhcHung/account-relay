@@ -18,8 +18,19 @@ use sys::Sig;
 fn statusline() {
     use std::io::Read;
     let var = |k: &str| std::env::var(k).ok();
+    let label = var("RELAY_LABEL");
+    // only outside the launcher, so launcher sessions never read the config
+    let login_label = label.is_none().then(|| {
+        let dir = var("CLAUDE_CONFIG_DIR")
+            .filter(|d| !d.is_empty())
+            .or_else(|| var("HOME"))
+            .unwrap_or_default();
+        let json = std::fs::read_to_string(Path::new(&dir).join(".claude.json")).ok()?;
+        statusline::login_label(&json)
+    });
     let env = statusline::RelayEnv {
-        label: var("RELAY_LABEL"),
+        label,
+        login_label: login_label.flatten(),
         pid: var("RELAY_PID").and_then(|p| p.parse().ok()),
         session_file: var("RELAY_SESSION_FILE").map(Into::into),
         threshold: var("RELAY_THRESHOLD"),

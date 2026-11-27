@@ -18,6 +18,8 @@ pub struct SessionInfo {
 #[derive(Debug, Clone, Default)]
 pub struct RelayEnv {
     pub label: Option<String>,
+    /// Fallback name from the Claude login, only set outside the launcher.
+    pub login_label: Option<String>,
     pub pid: Option<i32>,
     pub session_file: Option<PathBuf>,
     pub threshold: Option<String>,
@@ -111,16 +113,30 @@ pub fn render_status_line(r: &Render) -> String {
             week += &format!(" {}", fg(245, &format!("· {rem} left")));
         }
     }
+    let label = if r.label.is_empty() {
+        String::new()
+    } else {
+        format!("{}  ", fg(108, r.label))
+    };
     format!(
-        "{}  {}  [{bar5}\x1b[0m] {five}  {} {}\n[{bar7}\x1b[0m] {week}",
+        "{}  {label}[{bar5}\x1b[0m] {five}  {} {}\n[{bar7}\x1b[0m] {week}",
         fg(245, &dir),
-        fg(108, r.label),
         r.model,
         fg(240, r.session_id),
     )
 }
 
 // -- Payload handling --
+/// Local part of `oauthAccount.emailAddress`, for sessions outside the launcher.
+pub fn login_label(config_json: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(config_json).ok()?;
+    let email = v["oauthAccount"]["emailAddress"].as_str()?;
+    let local = email.split('@').next()?;
+    // control chars would let the config inject terminal escapes
+    let l: String = local.chars().filter(|c| !c.is_control()).collect();
+    (!l.is_empty()).then_some(l)
+}
+
 fn text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
@@ -135,7 +151,12 @@ pub fn handle_status_payload(
     state_dir: &Path,
     now: Timestamp,
 ) -> std::io::Result<Outcome> {
-    let label = env.label.as_deref().unwrap_or("?");
+    let launched = env.label.is_some();
+    let label = env
+        .label
+        .as_deref()
+        .or(env.login_label.as_deref())
+        .unwrap_or("");
     let fresh = from_status_payload(&payload["rate_limits"]).map(|u| AccountState {
         five_hour_pct: Some(u.five_hour_pct),
         five_hour_resets_at: Some(u.five_hour_resets_at),
@@ -144,6 +165,8 @@ pub fn handle_status_payload(
         ..Default::default()
     });
     let usage = match &fresh {
+        // outside the launcher there is no account to track
+        _ if !launched => fresh.clone(),
         Some(f) => {
             update_state(state_dir, |s| {
                 let a = s.accounts.entry(label.to_string()).or_default();
@@ -176,7 +199,8 @@ pub fn handle_status_payload(
         now,
         home: env.home.as_deref(),
     });
-    let signal = fresh.is_some_and(|f| is_limited(&f, now, threshold(env.threshold.as_deref())));
+    let signal =
+        launched && fresh.is_some_and(|f| is_limited(&f, now, threshold(env.threshold.as_deref())));
     Ok(Outcome { output, signal })
 }
 
@@ -251,6 +275,44 @@ mod tests {
     }
     fn null_rl() -> Value {
         payload(0, Some(Value::Null))
+    }
+
+    #[test]
+    fn login_label_parses() {
+        let j = r#"{"oauthAccount":{"emailAddress":"user.name@example.com"}}"#;
+        assert_eq!(login_label(j), Some("user.name".into()));
+        for bad in [
+            "nope",
+            "{}",
+            r#"{"oauthAccount":{"emailAddress":5}}"#,
+            r#"{"oauthAccount":{"emailAddress":"@example.com"}}"#,
+        ] {
+            assert_eq!(login_label(bad), None);
+        }
+        let esc = r#"{"oauthAccount":{"emailAddress":"a\u001b[31mb@example.com"}}"#;
+        assert_eq!(login_label(esc), Some("a[31mb".into()));
+    }
+
+    #[test]
+    fn no_launcher_skips_state_and_signal() {
+        let d = tempfile::tempdir().unwrap();
+        let e = RelayEnv {
+            login_label: Some("user.name".into()),
+            ..Default::default()
+        };
+        let r = go(&open(96), &e, d.path());
+        assert!(strip(&r.output).contains("user.name") && strip(&r.output).contains("5h 96%"));
+        assert!(!r.signal);
+        assert!(!d.path().join("state.json").exists());
+    }
+
+    #[test]
+    fn no_launcher_ignores_state_usage() {
+        let d = tempfile::tempdir().unwrap();
+        go(&open(18), &env("work"), d.path());
+        let o = strip(&go(&null_rl(), &RelayEnv::default(), d.path()).output);
+        assert!(o.contains("5h --") && !o.contains("18%") && !o.contains("  \u{20}"));
+        assert!(o.starts_with("/tmp/p  ["));
     }
 
     #[test]
