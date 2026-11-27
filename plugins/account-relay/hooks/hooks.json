@@ -1,0 +1,4 @@
+{"hooks":{
+  "StopFailure":[{"matcher":"rate_limit","hooks":[{"type":"command","command":"[ -n \"$RELAY_PID\" ] && kill -USR2 \"$RELAY_PID\"; exit 0"}]}],
+  "SessionStart":[{"hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}/bin/account-relay\" relink"}]}]
+}}

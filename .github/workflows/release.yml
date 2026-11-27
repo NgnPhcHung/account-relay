@@ -1,0 +1,41 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Tag matches Cargo.toml version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          [ "$v" = "${TAG#v}" ] || { echo "Cargo.toml version $v does not match tag $TAG"; exit 1; }
+      - name: Build
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output account-relay-macos-universal \
+            target/aarch64-apple-darwin/release/account-relay \
+            target/x86_64-apple-darwin/release/account-relay
+      - name: Verify
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          archs=$(lipo -archs account-relay-macos-universal)
+          case $archs in *x86_64*arm64* | *arm64*x86_64*) ;; *) echo "bad archs: $archs"; exit 1 ;; esac
+          [ "$(./account-relay-macos-universal --version)" = "account-relay ${TAG#v}" ] || { echo "bad --version"; exit 1; }
+          shasum -a 256 account-relay-macos-universal > account-relay-macos-universal.sha256
+      - name: Publish
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$TAG" --verify-tag account-relay-macos-universal account-relay-macos-universal.sha256

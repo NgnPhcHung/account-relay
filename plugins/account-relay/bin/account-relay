@@ -1,0 +1,172 @@
+#!/bin/sh
+# account-relay shim: `setup` and `relink` run here; everything else runs the pinned Rust
+# binary, downloaded once per version and checked against the sha256 in ../release.env.
+set -eu
+
+DEFAULT_BASE='https://github.com/NgnPhcHung/claude_switch/releases/download'
+ASSET='account-relay-macos-universal'
+
+fail() {
+  printf 'account-relay: %s\n' "$1" >&2
+  exit 1
+}
+
+# The link in ~/.local/bin points here, so resolve it to find release.env.
+resolve_self() {
+  path=$0
+  while [ -L "$path" ]; do
+    target=$(readlink -- "$path")
+    case $target in
+      /*) path=$target ;;
+      *) path=$(dirname -- "$path")/$target ;;
+    esac
+  done
+  dir=$(CDPATH='' cd -P -- "$(dirname -- "$path")" && pwd -P)
+  SELF="$dir/$(basename -- "$path")"
+  PLUGIN_ROOT=$(dirname -- "$dir")
+}
+
+# -- Link --
+link_path() {
+  printf '%s/.local/bin/account-relay' "$HOME"
+}
+
+relink_target() {
+  [ -L "$1" ] && readlink -- "$1"
+}
+
+link_self() {
+  link=$(link_path)
+  mkdir -p -- "$(dirname -- "$link")"
+  if [ -L "$link" ]; then
+    if [ "$(readlink -- "$link")" = "$SELF" ]; then
+      result=unchanged
+    else
+      rm -f -- "$link"
+      ln -s -- "$SELF" "$link"
+      result=updated
+    fi
+  elif [ -e "$link" ]; then
+    fail "$link exists and is not a link; not replaced"
+  else
+    ln -s -- "$SELF" "$link"
+    result=created
+  fi
+  printf '%s: %s\n' "$result" "$link"
+}
+
+# Only re-points an existing account-relay link (a plugin update moves the path).
+relink_if_stale() {
+  link=$(link_path)
+  current=$(relink_target "$link") || return 0
+  case $current in
+    "$SELF" | '') return 0 ;;
+    */bin/account-relay) rm -f -- "$link" && ln -s -- "$SELF" "$link" ;;
+  esac
+}
+
+# -- Release pin --
+is_version() {
+  case $1 in '' | *[!0-9.]*) return 1 ;; esac
+  printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+}
+
+is_sha256() {
+  case $1 in '' | *[!0-9a-f]*) return 1 ;; esac
+  [ "${#1}" -eq 64 ]
+}
+
+# Parsed, never sourced: release.env is data, not code.
+read_pin() {
+  release_env="$PLUGIN_ROOT/release.env"
+  [ -f "$release_env" ] || fail 'no release pinned; set RELAY_BIN'
+  VERSION=$(sed -n 's/^version=//p' "$release_env" | head -n 1)
+  SHA256=$(sed -n 's/^sha256=//p' "$release_env" | head -n 1)
+  [ -n "$SHA256" ] || fail 'no release pinned; set RELAY_BIN'
+  is_version "$VERSION" && is_sha256 "$SHA256" || fail 'invalid release.env'
+}
+
+# -- Download --
+curl_proto() {
+  case $1 in
+    https://*) printf '=https' ;;
+    file://*) printf '=file' ;;
+    *) fail 'RELAY_DOWNLOAD_BASE must start with https:// or file://' ;;
+  esac
+}
+
+# Sets BIN to the verified binary for the pinned version, downloading it if missing.
+ensure_binary() {
+  read_pin
+  base=${RELAY_DOWNLOAD_BASE:-$DEFAULT_BASE}
+  proto=$(curl_proto "$base")
+  data_root="${XDG_DATA_HOME:-$HOME/.local/share}/account-relay"
+  install_dir="$data_root/$VERSION"
+  BIN="$install_dir/account-relay"
+  [ -x "$BIN" ] && return 0
+
+  mkdir -p -- "$install_dir"
+  tmp=$(mktemp "$install_dir/.download.XXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  url="$base/v$VERSION/$ASSET"
+  # -S is left out so the error stays on one line; the curl exit code names the cause
+  curl -fsL --proto "$proto" --proto-redir "$proto" -o "$tmp" "$url" \
+    || fail "download failed (curl exit $?): $url"
+  actual=$(shasum -a 256 "$tmp" | cut -d ' ' -f 1)
+  if [ "$actual" != "$SHA256" ]; then
+    rm -f -- "$tmp"
+    fail 'checksum mismatch'
+  fi
+  chmod 755 "$tmp"
+  mv -f -- "$tmp" "$BIN"
+  trap - EXIT HUP INT TERM
+
+  # keep the newest 2 (this one + previous): a session on the previous version still runs its statusline
+  (cd -- "$data_root" && ls -dt -- * | tail -n +3 | while read -r old; do rm -rf -- "$old"; done)
+}
+
+# -- Commands --
+cmd_setup() {
+  assume_yes=false
+  for arg in "$@"; do
+    [ "$arg" = '--yes' ] && assume_yes=true
+  done
+  if [ "$assume_yes" = false ]; then
+    printf 'Create link %s? [y/N] ' "$(link_path)"
+    answer=''
+    read -r answer || true
+    case $answer in
+      [yY] | [yY][eE][sS]) ;;
+      *)
+        printf 'cancelled\n'
+        return 0
+        ;;
+    esac
+  fi
+  link_self
+  case ":${PATH:-}:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) printf 'warning: ~/.local/bin is not in your PATH\n' ;;
+  esac
+  # fetch now so a download or checksum error shows during setup, not on first use
+  [ -n "${RELAY_BIN:-}" ] || ensure_binary
+}
+
+resolve_self
+case ${1:-} in
+  setup)
+    shift
+    cmd_setup "$@"
+    ;;
+  relink)
+    # a SessionStart hook must never fail or slow the session down
+    relink_if_stale 2>/dev/null || true
+    exit 0
+    ;;
+  *)
+    [ -z "${RELAY_BIN:-}" ] || exec "$RELAY_BIN" "$@"
+    ensure_binary
+    exec "$BIN" "$@"
+    ;;
+esac

@@ -1,0 +1,6 @@
+{
+  "name": "account-relay",
+  "version": "0.1.0",
+  "description": "Switch Claude Pro accounts near the usage limit and resume the session.",
+  "license": "MIT"
+}

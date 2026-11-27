@@ -1,0 +1,11 @@
+{
+  "name": "account-relay-dev",
+  "private": true,
+  "scripts": {
+    "test": "cargo test --locked",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7"
+  }
+}

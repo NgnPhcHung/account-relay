@@ -1,0 +1,10 @@
+# Check A: secret scan on added lines (fake a/b-only fixture tokens allowed)
+bad=$(git diff --cached -U0 | awk '/^\+\+\+ /{f=substr($0,7);next} /^\+/{print f"\t"substr($0,2)}' \
+  | grep -E 'sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}' \
+  | grep -Ev 'sk-ant-oat01-[ab]+([^A-Za-z0-9_-]|$)' | cut -f1 | sort -u | head -1)
+if [ -n "$bad" ]; then
+  echo "pre-commit: possible Anthropic token in $bad - commit blocked"
+  exit 1
+fi
+# Check B: tests
+cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked

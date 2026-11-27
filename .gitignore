@@ -1,0 +1,5 @@
+target/
+node_modules/
+docs/
+SPEC.md
+.DS_Store
