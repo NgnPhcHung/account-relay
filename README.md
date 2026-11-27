@@ -1,7 +1,7 @@
 # account-relay
 
-[![CI](https://github.com/NgnPhcHung/claude_switch/actions/workflows/ci.yml/badge.svg)](https://github.com/NgnPhcHung/claude_switch/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/NgnPhcHung/claude_switch)](https://github.com/NgnPhcHung/claude_switch/releases)
+[![CI](https://github.com/NgnPhcHung/account-relay/actions/workflows/ci.yml/badge.svg)](https://github.com/NgnPhcHung/account-relay/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/NgnPhcHung/account-relay)](https://github.com/NgnPhcHung/account-relay/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Use your own personal and work Claude accounts in one Claude Code session.
@@ -32,7 +32,7 @@ Read Anthropic's Consumer Terms and Usage Policy first. You are responsible for 
 In Claude Code, run:
 
 ```
-/plugin marketplace add NgnPhcHung/claude_switch
+/plugin marketplace add NgnPhcHung/account-relay
 /plugin install account-relay@account-relay
 /account-relay:setup
 ```

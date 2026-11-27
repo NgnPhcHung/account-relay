@@ -3,7 +3,7 @@
 # binary, downloaded once per version and checked against the sha256 in ../release.env.
 set -eu
 
-DEFAULT_BASE='https://github.com/NgnPhcHung/claude_switch/releases/download'
+DEFAULT_BASE='https://github.com/NgnPhcHung/account-relay/releases/download'
 ASSET='account-relay-macos-universal'
 
 fail() {

@@ -3,7 +3,7 @@
 # and the plugin.json version. Usage: scripts/pin-release.sh <X.Y.Z>
 set -eu
 
-DEFAULT_BASE='https://github.com/NgnPhcHung/claude_switch/releases/download'
+DEFAULT_BASE='https://github.com/NgnPhcHung/account-relay/releases/download'
 ASSET='account-relay-macos-universal'
 
 fail() {
