@@ -1,6 +1,6 @@
 {
   "name": "account-relay",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Use your own personal and work Claude accounts in one Claude Code session: switch near the usage limit and resume automatically.",
   "author": { "name": "NgnPhcHung", "url": "https://github.com/NgnPhcHung" },
   "homepage": "https://github.com/NgnPhcHung/account-relay",
