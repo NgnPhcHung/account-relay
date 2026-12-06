@@ -1,8 +1,10 @@
 #![deny(unsafe_code)]
 
 mod accounts;
+mod helper;
 mod keychain;
 mod select;
+mod settings;
 mod state;
 mod statusline;
 mod supervisor;
@@ -35,6 +37,7 @@ fn statusline() {
         session_file: var("RELAY_SESSION_FILE").map(Into::into),
         threshold: var("RELAY_THRESHOLD"),
         home: var("HOME"),
+        helper: var("RELAY_HELPER").as_deref() == Some("1"),
     };
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
@@ -108,6 +111,103 @@ fn status() -> CliResult {
     Ok(())
 }
 
+// tests and dev builds point this at a fake claude
+fn claude_bin(env: &BTreeMap<String, String>) -> PathBuf {
+    env.get("RELAY_CLAUDE_BIN")
+        .map_or_else(|| PathBuf::from("claude"), PathBuf::from)
+}
+
+// -- Helper mode --
+// a missed refresh is retried at the next `key`, so a spawn error must not fail the helper
+fn spawn_refresh(r: &helper::Refresh) {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    // stdout must not hold Claude Code's helper pipe open, or it waits for the whole refresh
+    let _ = Command::new(exe)
+        .arg("refresh")
+        .args(helper::refresh_args(r))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn();
+}
+
+fn with_helper_deps<R>(f: impl FnOnce(&helper::Deps) -> R) -> R {
+    let env = process_env();
+    let claude_bin = claude_bin(&env);
+    let config_dir = state_dir().join("warmup-config");
+    // USER is read here, not up front, so `limited` works without it
+    let read_token = |label: &str| {
+        let user = current_user().map_err(std::io::Error::other)?;
+        // KeychainError's Display carries only the exit code and stderr, never the token
+        keychain::read_token(label, &user).map_err(|e| std::io::Error::other(e.to_string()))
+    };
+    let warm_up = |token: &keychain::Token| warmup::warm_up(token, &claude_bin, &env, &config_dir);
+    f(&helper::Deps {
+        read_token: &read_token,
+        warm_up: &warm_up,
+        spawn_refresh: &spawn_refresh,
+        now: jiff::Timestamp::now(),
+    })
+}
+
+fn threshold() -> u8 {
+    usage::threshold(std::env::var("RELAY_THRESHOLD").ok().as_deref())
+}
+
+fn key() -> CliResult {
+    use std::io::Write;
+    let relay_label = std::env::var("RELAY_LABEL").ok().filter(|l| !l.is_empty());
+    let token =
+        with_helper_deps(|d| helper::key(&state_dir(), relay_label.as_deref(), threshold(), d))?;
+    writeln!(std::io::stdout(), "{}", token.expose())?;
+    Ok(())
+}
+
+fn refresh(rest: &[String]) -> CliResult {
+    let what = helper::parse_refresh_args(rest)
+        .ok_or("usage: account-relay refresh [--switch | --label <label>]")?;
+    with_helper_deps(|d| helper::refresh(&state_dir(), &what, threshold(), d))?;
+    Ok(())
+}
+
+fn limited() -> CliResult {
+    with_helper_deps(|d| helper::limited(&state_dir(), d))?;
+    Ok(())
+}
+
+// -- Settings --
+fn edit_claude_settings(
+    f: impl FnOnce(serde_json::Value) -> std::io::Result<serde_json::Value>,
+) -> CliResult {
+    let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let path = settings::settings_path(std::env::var("CLAUDE_CONFIG_DIR").ok().as_deref(), &home);
+    let outcome = if settings::edit_settings(&path, f)? {
+        "updated"
+    } else {
+        "unchanged"
+    };
+    println!("settings: {outcome} {}", path.display());
+    Ok(())
+}
+
+fn install_helper(rest: &[String]) -> CliResult {
+    let link = rest
+        .first()
+        .filter(|l| !l.is_empty())
+        .ok_or("usage: account-relay install-helper <link>")?;
+    let command = settings::helper_command(Path::new(link))?;
+    edit_claude_settings(|s| settings::with_helper(s, &command))
+}
+
+fn uninstall_helper() -> CliResult {
+    edit_claude_settings(|s| Ok(settings::without_helper(s)))
+}
+
 // -- Supervisor --
 fn forward_signals(tx: mpsc::Sender<supervisor::Event>) -> std::io::Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM, SIGUSR1, SIGUSR2};
@@ -134,10 +234,7 @@ fn forward_signals(tx: mpsc::Sender<supervisor::Event>) -> std::io::Result<()> {
 fn run_supervisor(args: Vec<String>) -> Result<i32, Box<dyn std::error::Error>> {
     let user = current_user()?;
     let env = process_env();
-    // tests and dev builds point this at a fake claude
-    let claude_bin = env
-        .get("RELAY_CLAUDE_BIN")
-        .map_or_else(|| PathBuf::from("claude"), PathBuf::from);
+    let claude_bin = claude_bin(&env);
     let opts = supervisor::Opts {
         args,
         claude_bin: claude_bin.clone(),
@@ -152,7 +249,9 @@ fn run_supervisor(args: Vec<String>) -> Result<i32, Box<dyn std::error::Error>> 
         read_token: Box::new(move |label| {
             keychain::read_token(label, &user).map_err(|e| e.to_string())
         }),
-        warm_up: Box::new(move |token| warmup::warm_up(token, &claude_bin, &env)),
+        warm_up: Box::new(move |token| {
+            warmup::warm_up(token, &claude_bin, &env, &state_dir().join("warmup-config"))
+        }),
         now: Box::new(jiff::Timestamp::now),
         wait: Box::new(supervisor::wait_for_stop),
         log: Box::new(|m| eprintln!("account-relay: {m}")),
@@ -177,6 +276,11 @@ fn main() {
         Some("add") => add(rest),
         Some("remove") => remove(rest),
         Some("status") => status(),
+        Some("key") => key(),
+        Some("refresh") => refresh(rest),
+        Some("limited") => limited(),
+        Some("install-helper") => install_helper(rest),
+        Some("uninstall-helper") => uninstall_helper(),
         // anything else is a claude invocation
         _ => match run_supervisor(args.clone()) {
             Ok(code) => std::process::exit(code),

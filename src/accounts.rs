@@ -214,7 +214,7 @@ pub fn add_account(
     let raw_log = capture_setup_token(claude_bin, env)?;
     let token = extract_token(&raw_log).ok_or(AppError::TokenNotFound)?;
     store_token(label, user, &token)?;
-    let warm = warm_up(&token, claude_bin, env);
+    let warm = warm_up(&token, claude_bin, env, &state_dir.join("warmup-config"));
     update_state(state_dir, |s| {
         let a = s.accounts.entry(label.to_string()).or_default();
         if let WarmupResult::Ok(u) = &warm {

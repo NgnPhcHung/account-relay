@@ -11,7 +11,7 @@ use std::process::{Command, Output, Stdio};
 const REPO: &str = env!("CARGO_MANIFEST_DIR");
 const VERSION: &str = "1.2.3";
 const ASSET: &str = "account-relay-macos-universal";
-const FAKE_BINARY: &str = "#!/bin/sh\necho \"fake $*\"\nexit 7\n";
+const FAKE_BINARY: &str = "#!/bin/sh\ncase $1 in install-helper|uninstall-helper) exit 0;; esac\necho \"fake $*\"\nexit 7\n";
 const WRONG_SHA: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 // -- Harness --
@@ -368,7 +368,10 @@ fn setup_never_replaces_a_real_file() {
 fn setup_without_yes_asks_and_links_only_on_yes() {
     let sb = Sandbox::new();
     sb.publish_and_pin();
-    let prompt = format!("Create link {}? [y/N] ", sb.link().display());
+    let prompt = format!(
+        "Create link {} and set apiKeyHelper in your Claude settings.json? [y/N] ",
+        sb.link().display()
+    );
 
     let declined = sb.run_with_input(&["setup"], "n\n");
     assert_eq!(declined.status.code(), Some(0));
@@ -417,6 +420,68 @@ fn shim_run_through_the_setup_link_finds_its_release_env() {
 
     assert_eq!(out.status.code(), Some(7), "stderr: {}", stderr(&out));
     assert_eq!(stdout(&out), "fake via-link\n");
+}
+
+fn logging_bin(sb: &Sandbox) -> (PathBuf, PathBuf) {
+    let bin = sb.root.join("fake-relay");
+    let log = sb.root.join("calls.log");
+    fs::write(
+        &bin,
+        format!("#!/bin/sh\necho \"$*\" >> {}\n", log.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    (bin, log)
+}
+
+fn run_bin(sb: &Sandbox, bin: &Path, args: &[&str], input: &str) -> Output {
+    let mut child = sb
+        .command(args)
+        .env("RELAY_BIN", bin)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn setup_yes_links_and_runs_install_helper_with_the_link_path() {
+    let sb = Sandbox::new();
+    let (bin, log) = logging_bin(&sb);
+    let out = run_bin(&sb, &bin, &["setup", "--yes"], "");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(
+        fs::read_to_string(log).unwrap(),
+        format!("install-helper {}\n", sb.link().display())
+    );
+}
+
+#[test]
+fn setup_undo_runs_uninstall_helper_and_keeps_the_link() {
+    let sb = Sandbox::new();
+    let (bin, log) = logging_bin(&sb);
+    run_bin(&sb, &bin, &["setup", "--yes"], "");
+    let out = run_bin(&sb, &bin, &["setup", "--undo"], "");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    let text = fs::read_to_string(log).unwrap();
+    assert_eq!(text.lines().last(), Some("uninstall-helper"));
+    assert!(fs::symlink_metadata(sb.link()).is_ok());
+}
+
+#[test]
+fn setup_answer_no_runs_nothing() {
+    let sb = Sandbox::new();
+    let (bin, log) = logging_bin(&sb);
+    run_bin(&sb, &bin, &["setup"], "n\n");
+    assert!(!log.exists());
 }
 
 // -- relink --

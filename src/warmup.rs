@@ -2,7 +2,9 @@ use crate::keychain::Token;
 use crate::usage::{Usage, from_rate_limit_event};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fs::DirBuilder;
 use std::io::Read;
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -65,16 +67,27 @@ pub fn clean_env(env: impl IntoIterator<Item = (String, String)>) -> BTreeMap<St
 // -- Warm-up call --
 /// `env` is the raw parent env; it is cleaned here so no caller can leak a nested-session var.
 /// A missing binary, a crash or the timeout all give `NoUsage`, so callers have one failure path.
-pub fn warm_up(token: &Token, claude_bin: &Path, env: &BTreeMap<String, String>) -> WarmupResult {
-    warm_up_within(token, claude_bin, env, WARMUP_TIMEOUT)
+pub fn warm_up(
+    token: &Token,
+    claude_bin: &Path,
+    env: &BTreeMap<String, String>,
+    config_dir: &Path,
+) -> WarmupResult {
+    warm_up_within(token, claude_bin, env, config_dir, WARMUP_TIMEOUT)
 }
 
 fn warm_up_within(
     token: &Token,
     claude_bin: &Path,
     env: &BTreeMap<String, String>,
+    config_dir: &Path,
     timeout: Duration,
 ) -> WarmupResult {
+    let mut dirs = DirBuilder::new();
+    dirs.recursive(true).mode(0o700);
+    if dirs.create(config_dir).is_err() {
+        return WarmupResult::NoUsage;
+    }
     let spawned = Command::new(claude_bin)
         .args([
             "-p",
@@ -84,10 +97,13 @@ fn warm_up_within(
             "--output-format",
             "stream-json",
             "--verbose",
+            "--no-session-persistence",
         ])
         .current_dir(std::env::temp_dir())
         .env_clear()
         .envs(clean_env(env.clone()))
+        // the user's apiKeyHelper beats CLAUDE_CODE_OAUTH_TOKEN, so test the token in a private config dir
+        .env("CLAUDE_CONFIG_DIR", config_dir)
         .env("CLAUDE_CODE_OAUTH_TOKEN", token.expose())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -223,13 +239,61 @@ mod tests {
         let token = Token::parse(&format!("sk-ant-oat01-{}", "a".repeat(90))).unwrap();
         let started = Instant::now();
 
-        let r = warm_up_within(&token, &bin, &BTreeMap::new(), Duration::from_millis(300));
+        let cfg = dir.path().join("cfg");
+
+        let r = warm_up_within(
+            &token,
+            &bin,
+            &BTreeMap::new(),
+            &cfg,
+            Duration::from_millis(300),
+        );
 
         assert_eq!(r, WarmupResult::NoUsage);
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "took {:?}",
             started.elapsed()
+        );
+    }
+
+    #[test]
+    fn warm_up_runs_claude_with_the_private_config_dir_not_the_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("claude");
+        let script = format!(
+            "#!/bin/sh\nprintf %s \"$CLAUDE_CONFIG_DIR\" > '{}'\nprintf '%s ' \"$@\" > '{}'\necho '{RATE_LIMIT_LINE}'\n",
+            dir.path().join("seen").display(),
+            dir.path().join("args").display()
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let token = Token::parse(&format!("sk-ant-oat01-{}", "a".repeat(90))).unwrap();
+        let cfg = dir.path().join("a").join("cfg");
+
+        let r = warm_up_within(
+            &token,
+            &bin,
+            &env(&[("CLAUDE_CONFIG_DIR", "/user/cfg")]),
+            &cfg,
+            Duration::from_secs(5),
+        );
+
+        assert!(matches!(r, WarmupResult::Ok(_)), "{r:?}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("seen")).unwrap(),
+            cfg.to_str().unwrap()
+        );
+        // each run would otherwise leave a transcript under the config dir
+        assert!(
+            std::fs::read_to_string(dir.path().join("args"))
+                .unwrap()
+                .contains("--no-session-persistence")
+        );
+        assert_eq!(
+            std::fs::metadata(&cfg).unwrap().permissions().mode() & 0o777,
+            0o700
         );
     }
 

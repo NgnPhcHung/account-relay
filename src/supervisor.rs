@@ -1,6 +1,7 @@
+use crate::helper::try_account;
 use crate::keychain::Token;
-use crate::select::{is_limited, pick_account};
-use crate::state::{AccountState, State, read_state, update_state};
+use crate::select::pick_account;
+use crate::state::{State, read_state, update_state};
 use crate::statusline::SessionInfo;
 use crate::sys::{Sig, send_signal};
 use crate::warmup::{WarmupResult, clean_env};
@@ -263,39 +264,16 @@ impl Supervisor {
                     return Ok(Next::Exit(exit_code_for(sig)));
                 }
             }
-            let warm = match self.read_token(&pick.label)? {
-                Some(token) => (self.deps.warm_up)(&token),
-                None => WarmupResult::Unauthorized,
-            };
-            match warm {
-                WarmupResult::Unauthorized => {
-                    self.mark_invalid(&pick.label)?;
-                    continue;
-                }
-                WarmupResult::Ok(u) => {
-                    let fresh = AccountState {
-                        five_hour_pct: Some(u.five_hour_pct),
-                        five_hour_resets_at: Some(u.five_hour_resets_at),
-                        weekly_pct: Some(u.weekly_pct),
-                        weekly_resets_at: Some(u.weekly_resets_at),
-                        ..Default::default()
-                    };
-                    self.update(|s| {
-                        let a = s.accounts.entry(pick.label.clone()).or_default();
-                        *a = AccountState {
-                            last_used_at: a.last_used_at,
-                            invalid: a.invalid,
-                            ..fresh.clone()
-                        };
-                    })?;
-                    if is_limited(&fresh, self.now(), t) {
-                        continue;
-                    }
-                }
-                // no usage (network, timeout) is not proof of a limit, so the account is used as picked
-                WarmupResult::NoUsage => {}
+            if try_account(
+                &self.opts.state_dir,
+                &pick.label,
+                t,
+                self.now(),
+                &|l| self.read_token(l),
+                &*self.deps.warm_up,
+            )? {
+                return Ok(Next::Label(pick.label));
             }
-            return Ok(Next::Label(pick.label));
         }
     }
 

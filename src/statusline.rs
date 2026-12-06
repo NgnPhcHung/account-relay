@@ -24,6 +24,8 @@ pub struct RelayEnv {
     pub session_file: Option<PathBuf>,
     pub threshold: Option<String>,
     pub home: Option<String>,
+    /// Set when settings.json runs account-relay as apiKeyHelper.
+    pub helper: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,11 +154,6 @@ pub fn handle_status_payload(
     now: Timestamp,
 ) -> std::io::Result<Outcome> {
     let launched = env.label.is_some();
-    let label = env
-        .label
-        .as_deref()
-        .or(env.login_label.as_deref())
-        .unwrap_or("");
     let fresh = from_status_payload(&payload["rate_limits"]).map(|u| AccountState {
         five_hour_pct: Some(u.five_hour_pct),
         five_hour_resets_at: Some(u.five_hour_resets_at),
@@ -164,9 +161,26 @@ pub fn handle_status_payload(
         weekly_resets_at: Some(u.weekly_resets_at),
         ..Default::default()
     });
+    // helper mode: Claude's own login is not the relay's account, so show the relay's choice
+    let helper_view = !launched && env.helper && fresh.is_none();
+    let mut st = None;
+    if launched || helper_view {
+        st = Some(read_state(state_dir)?);
+    }
+    let label: String = if helper_view {
+        st.as_ref()
+            .and_then(|s| s.active.clone())
+            .unwrap_or_default()
+    } else {
+        env.label
+            .clone()
+            .or_else(|| env.login_label.clone())
+            .unwrap_or_default()
+    };
+    let label = label.as_str();
     let usage = match &fresh {
         // outside the launcher there is no account to track
-        _ if !launched => fresh.clone(),
+        _ if !launched && !helper_view => fresh.clone(),
         Some(f) => {
             update_state(state_dir, |s| {
                 let a = s.accounts.entry(label.to_string()).or_default();
@@ -178,7 +192,7 @@ pub fn handle_status_payload(
             })?;
             Some(f.clone())
         }
-        None => read_state(state_dir)?.accounts.get(label).cloned(),
+        None => st.and_then(|s| s.accounts.get(label).cloned()),
     };
     let session_id = text(&payload["session_id"]);
     let dir = text(&payload["workspace"]["current_dir"]);
@@ -199,8 +213,12 @@ pub fn handle_status_payload(
         now,
         home: env.home.as_deref(),
     });
-    let signal =
-        launched && fresh.is_some_and(|f| is_limited(&f, now, threshold(env.threshold.as_deref())));
+    // with the helper installed, launcher sessions get null rate_limits too, so saved usage
+    // (refreshed by `refresh --label`) is the only source
+    let signal = launched
+        && usage
+            .as_ref()
+            .is_some_and(|u| is_limited(u, now, threshold(env.threshold.as_deref())));
     Ok(Outcome { output, signal })
 }
 
@@ -356,7 +374,8 @@ mod tests {
         };
         let r = go(&null_rl(), &e, d.path());
         assert!(strip(&r.output).contains("5h 18%~"));
-        assert!(!r.signal);
+        // saved usage now drives the signal (helper mode gives launcher sessions null rate_limits)
+        assert!(r.signal);
         assert_eq!(std::fs::read_to_string(&f).unwrap(), before);
     }
 
@@ -427,5 +446,56 @@ mod tests {
         let r = go(&open(90), &e, d.path());
         assert!(r.output.contains("38;5;203m5h 90%"));
         assert!(strip(&r.output).starts_with("~/p"));
+    }
+
+    // -- Helper mode --
+    fn seed(d: &Path, active: &str, pct: i64) {
+        go(&open(pct), &env(active), d);
+        update_state(d, |s| s.active = Some(active.into())).unwrap();
+    }
+
+    #[test]
+    fn helper_mode_without_rate_limits_shows_active_label_and_saved_usage() {
+        let d = tempfile::tempdir().unwrap();
+        seed(d.path(), "work", 40);
+        let f = d.path().join("state.json");
+        let before = std::fs::read(&f).unwrap();
+        let e = RelayEnv {
+            helper: true,
+            login_label: Some("me".into()),
+            ..Default::default()
+        };
+        let r = go(&null_rl(), &e, d.path());
+        let o = strip(&r.output);
+        assert!(o.contains("work") && o.contains("5h 40%~") && !o.contains("me"));
+        assert!(!r.signal);
+        assert_eq!(std::fs::read(&f).unwrap(), before);
+    }
+
+    #[test]
+    fn helper_mode_with_rate_limits_keeps_plain_session_output() {
+        let d = tempfile::tempdir().unwrap();
+        seed(d.path(), "work", 40);
+        let e = RelayEnv {
+            helper: true,
+            login_label: Some("me".into()),
+            ..Default::default()
+        };
+        let o = strip(&go(&open(30), &e, d.path()).output);
+        assert!(o.contains("me") && o.contains("5h 30%"));
+    }
+
+    #[test]
+    fn launched_without_rate_limits_signals_on_saved_limited_usage() {
+        let d = tempfile::tempdir().unwrap();
+        go(&open(96), &env("personal"), d.path());
+        assert!(go(&null_rl(), &env("personal"), d.path()).signal);
+    }
+
+    #[test]
+    fn launched_without_rate_limits_below_threshold_does_not_signal() {
+        let d = tempfile::tempdir().unwrap();
+        go(&open(40), &env("personal"), d.path());
+        assert!(!go(&null_rl(), &env("personal"), d.path()).signal);
     }
 }
