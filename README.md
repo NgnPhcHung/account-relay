@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Use your own personal and work Claude accounts in one Claude Code session.
-When one account gets close to its usage limit, account-relay switches to the next one and resumes your session.
+When one account gets close to its usage limit, account-relay switches to the next one in the same session.
 
 ![account-relay demo: a session on one account is switched to the other account and resumes](assets/demo.gif)
 <sub>Demo: the switch is forced with a signal to keep the recording short; a real switch happens near the usage limit.</sub>
@@ -15,7 +15,7 @@ When one account gets close to its usage limit, account-relay switches to the ne
 - No manual `/login` when you hit the limit in the middle of a task.
 - The session resumes on its own, with a prompt to continue the cut-off work.
 - A status line that shows the 5-hour and weekly usage of the active account.
-- Tokens stay in the macOS Keychain. They never appear in `ps`, logs or files.
+- Tokens stay in the macOS Keychain. They never appear in `ps`, logs or files. Claude Code reads the token from the helper output.
 - One prebuilt Rust binary. No Node or Python needed.
 
 ## Before you use it
@@ -37,7 +37,9 @@ In Claude Code, run:
 /account-relay:setup
 ```
 
-Setup asks before it adds a link in `~/.local/bin`. Make sure that folder is in your PATH.
+Setup asks before it adds a link in `~/.local/bin` and sets `apiKeyHelper` in your Claude `settings.json`.
+It refuses if you already have your own `apiKeyHelper`.
+Make sure `~/.local/bin` is in your PATH.
 It also downloads the binary for the pinned release and checks its SHA-256.
 
 ## Add accounts
@@ -52,16 +54,20 @@ This runs `claude setup-token`. Log in to the right account in the browser each 
 
 ## Use
 
-Run `account-relay` instead of `claude`. It takes the same arguments.
+Keep typing `claude`. After setup, every plain `claude` session uses the active relay account.
+Near the usage limit, the relay moves to the account with the most room. The same session picks up the new token within 60 seconds. You do not restart.
+At a hard limit, the session stops with an error. Wait up to 60 seconds, then send your message again.
+The launcher `account-relay` still works. It takes the same arguments and resends the cut-off reply for you.
 `account-relay status` shows the usage of all accounts.
 
 ## Status line for every session
 
-The status line also works in plain `claude` sessions, without the launcher.
-There it shows your login name and usage, and it does not change any relay state.
 Add this to `~/.claude/settings.json`:
 
     "statusLine": { "type": "command", "command": "~/.local/bin/account-relay statusline" }
+
+After setup, it shows the relay account and its saved usage. `~` means the number is saved, not live.
+Without setup, it shows your login name and usage, and it does not change any relay state.
 
 ## How it works
 
@@ -74,7 +80,18 @@ Add this to `~/.claude/settings.json`:
 - The reply that was cut off is lost.
 - It starts `claude` again with `--resume` and asks it to continue.
 
-Plain `claude` sessions are not changed. The hooks do nothing without the launcher.
+With the helper (after setup):
+
+- Claude Code runs `account-relay key` as its `apiKeyHelper` and reads the token from its output.
+- A background refresh checks usage at most every 5 minutes.
+- Near the threshold, it moves the active account to the one with the most room.
+- Claude Code asks the helper again within 60 seconds, so the same session gets the new token.
+- At a hard limit, the StopFailure hook marks the account and switches. You resend the message.
+
+## Uninstall
+
+Run `account-relay setup --undo` before you uninstall the plugin.
+If you do not, every session fails with an apiKeyHelper error.
 
 ## Config
 

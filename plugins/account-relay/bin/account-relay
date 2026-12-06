@@ -1,5 +1,5 @@
 #!/bin/sh
-# account-relay shim: `setup` and `relink` run here; everything else runs the pinned Rust
+# account-relay shim: `setup` (also `setup --undo`) and `relink` run here; everything else runs the pinned Rust
 # binary, downloaded once per version and checked against the sha256 in ../release.env.
 set -eu
 
@@ -129,11 +129,18 @@ ensure_binary() {
 # -- Commands --
 cmd_setup() {
   assume_yes=false
+  undo=false
   for arg in "$@"; do
     [ "$arg" = '--yes' ] && assume_yes=true
+    [ "$arg" = '--undo' ] && undo=true
   done
+  if [ "$undo" = true ]; then
+    [ -n "${RELAY_BIN:-}" ] || ensure_binary
+    "${RELAY_BIN:-$BIN}" uninstall-helper
+    return
+  fi
   if [ "$assume_yes" = false ]; then
-    printf 'Create link %s? [y/N] ' "$(link_path)"
+    printf 'Create link %s and set apiKeyHelper in your Claude settings.json? [y/N] ' "$(link_path)"
     answer=''
     read -r answer || true
     case $answer in
@@ -151,6 +158,7 @@ cmd_setup() {
   esac
   # fetch now so a download or checksum error shows during setup, not on first use
   [ -n "${RELAY_BIN:-}" ] || ensure_binary
+  "${RELAY_BIN:-$BIN}" install-helper "$(link_path)"
 }
 
 resolve_self
