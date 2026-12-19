@@ -54,11 +54,40 @@ This runs `claude setup-token`. Log in to the right account in the browser each 
 
 ## Use
 
+There are two ways to use it. Pick one.
+
+| | Launcher | Helper |
+|---|---|---|
+| Start a session | `account-relay` instead of `claude` | plain `claude` |
+| Switch near the limit | restarts `claude` with `--resume` and resends the cut-off reply | same session, new token within 60 seconds |
+| claude.ai connectors | off only in relay sessions | off in every session |
+| Needs `apiKeyHelper` in `settings.json` | no | yes |
+
+### Launcher
+
+Type `account-relay` where you would type `claude`. It takes the same arguments:
+
+```
+account-relay
+account-relay --continue
+account-relay --resume <session-id>
+```
+
+Plain `claude` sessions keep your normal claude.ai login and its connectors.
+If you only use the launcher, you can remove the `apiKeyHelper` line that setup added to `settings.json`.
+
+### Helper
+
 Keep typing `claude`. After setup, every plain `claude` session uses the active relay account.
 Near the usage limit, the relay moves to the account with the most room. The same session picks up the new token within 60 seconds. You do not restart.
 At a hard limit, the session stops with an error. Wait up to 60 seconds, then send your message again.
-The launcher `account-relay` still works. It takes the same arguments and resends the cut-off reply for you.
-`account-relay status` shows the usage of all accounts.
+
+### Check it
+
+- In Claude Code, `/status` shows `Auth token: CLAUDE_CODE_OAUTH_TOKEN` in a launcher session. If it shows your claude.ai login, the session is not on the relay.
+- `account-relay status` shows the usage of all accounts. `*` marks the active one.
+- To read live usage for one account: `account-relay refresh --label <label>`.
+- These are shell commands, not slash commands. From the Claude Code prompt, type `! account-relay status`.
 
 ## Status line for every session
 
